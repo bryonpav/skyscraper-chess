@@ -256,7 +256,7 @@
       position: fixed;
       left: 24px;
       top: 62px;
-      bottom: 148px;
+      bottom: var(--captured-panel-space, 148px);
       z-index: 10;
       display: none;
       max-width: min(310px, calc(100vw - 48px));
@@ -575,11 +575,12 @@
       border: 1px solid rgba(255,255,255,.18);
       backdrop-filter: blur(10px);
       overflow-y: auto;
+      box-sizing: border-box;
     }
     body.teachingLayout #teachPanel.show {
       display: flex;
       flex-direction: column;
-      justify-content: center;
+      justify-content: flex-start;
     }
     #teachPanel h2 {
       margin: 0 0 12px;
@@ -630,6 +631,10 @@
       font-size: 18px;
       line-height: 1.45;
       white-space: pre-line;
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      padding-right: 4px;
     }
     #teachText h3 {
       margin: 18px 0 8px;
@@ -647,7 +652,9 @@
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 10px;
-      margin-top: 4px;
+      flex: 0 0 auto;
+      margin-top: auto;
+      padding-top: 14px;
     }
     #teachActions button {
       padding: 13px 15px;
@@ -656,6 +663,13 @@
       background: rgba(255,255,255,0.12);
       font-size: 23px;
       line-height: 1;
+      transform-origin: center;
+      transition: background 140ms ease, transform 140ms ease;
+    }
+    #teachActions button:hover,
+    #teachActions button:focus-visible {
+      background: rgba(255,255,255,0.24);
+      transform: scale(1.04);
     }
     #teachFeedback {
       display: none;
@@ -684,6 +698,15 @@
       font-size: 15px;
       font-weight: 820;
       background: rgba(255,255,255,0.16);
+      transform-origin: center;
+      transition: background 140ms ease, transform 140ms ease;
+    }
+    #teachFeedbackActions button:hover,
+    #teachFeedbackActions button:focus-visible,
+    #teachCloseBtn:hover,
+    #teachCloseBtn:focus-visible {
+      background: rgba(255,255,255,0.26);
+      transform: scale(1.06);
     }
     #teachNextBtn {
       background: rgba(255,255,255,0.20);
@@ -701,7 +724,7 @@
         max-height: 42vh;
       }
       body.teachingLayout #teachPanel.show {
-        display: block;
+        display: flex;
       }
     }
 
@@ -4936,11 +4959,24 @@ void main() {`
       const ringOuterRadius = ringCenterRadius + ringTubeRadius;
       const ringGeo = makeRoundedLandingRingGeometry(ringCenterRadius, ringTubeRadius, 48, 8);
       const ringBaseGeo = makeLandingRingBaseGeometry(ringCenterRadius - ringTubeRadius, ringOuterRadius, 48, 0.018);
-      const landingHitGeo = new THREE.CylinderGeometry(ringOuterRadius, ringOuterRadius, 0.16, 40);
       const landingHitMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
       const depthMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true, depthTest: true, side: THREE.DoubleSide });
-      const quietMat = new THREE.MeshBasicMaterial({ color: 0x90ff9b, transparent: true, opacity: 0.52, side: THREE.DoubleSide, depthWrite: false, depthTest: true });
-      const captureMat = new THREE.MeshBasicMaterial({ color: 0xff7777, transparent: true, opacity: 0.58, side: THREE.DoubleSide, depthWrite: false, depthTest: true });
+      const quietMat = new THREE.MeshBasicMaterial({ color: 0xffad8f, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false, depthTest: true });
+      const captureMat = new THREE.MeshBasicMaterial({ color: 0xff3434, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false, depthTest: true });
+      const hitboxMinHeight = 0.16;
+      const hitboxMaxHeight = 0.75;
+      const hitboxGap = 0.16;
+      const hitboxHeightForMove = (move) => {
+        let nearestStackedDistance = Infinity;
+        const movePos = squareWorld(move.to.file, move.to.rank);
+        for (const otherMove of moves) {
+          if (otherMove === move || otherMove.to.file !== move.to.file) continue;
+          const otherPos = squareWorld(otherMove.to.file, otherMove.to.rank);
+          nearestStackedDistance = Math.min(nearestStackedDistance, Math.abs(otherPos.y - movePos.y));
+        }
+        if (!Number.isFinite(nearestStackedDistance)) return hitboxMaxHeight;
+        return Math.min(hitboxMaxHeight, Math.max(hitboxMinHeight, nearestStackedDistance - hitboxGap));
+      };
       const selectedPiece = getPieceById(selectedPieceId);
       if (selectedPiece) {
         const selectedPos = squareWorld(selectedPiece.file, selectedPiece.rank);
@@ -4975,8 +5011,10 @@ void main() {`
         ringGroup.add(baseDepth, ringDepth, base, ring);
         highlightsGroup.add(ringGroup);
 
+        const hitboxHeight = hitboxHeightForMove(m);
+        const landingHitGeo = new THREE.CylinderGeometry(ringOuterRadius, ringOuterRadius, hitboxHeight, 40);
         const hitSphere = new THREE.Mesh(landingHitGeo, landingHitMat);
-        hitSphere.position.set(pos.x, pos.y + 0.12, pos.z);
+        hitSphere.position.set(pos.x, pos.y + 0.046 + hitboxHeight / 2, pos.z);
         hitSphere.userData.coord = { file: m.to.file, rank: m.to.rank };
         hitSphere.userData.landingHit = true;
         landingHitMeshes.push(hitSphere);
@@ -5383,20 +5421,54 @@ void main() {`
     function updateMoveHistoryView() {
       if (!historyToggle.checked) {
         moveHistoryEl.style.display = 'none';
+        updateSidePanelLayout();
         return;
       }
       moveHistoryEl.style.display = 'block';
       const lines = [];
+      const pairCount = Math.ceil(moveHistory.length / 2);
+      const numberWidth = Math.max(2, `${pairCount}.`.length);
+      const whiteMoves = [];
+      for (let i = 0; i < moveHistory.length; i += 2) {
+        whiteMoves.push(moveHistory[i] || '');
+      }
+      const whiteWidth = Math.max(4, ...whiteMoves.map(text => text.length));
       for (let i = 0; i < moveHistory.length; i += 2) {
         const num = Math.floor(i / 2) + 1;
+        const numberText = `${num}.`;
         const whiteMove = moveHistory[i] || '';
         const blackMove = moveHistory[i + 1] || '';
-        lines.push(`${num}. ${whiteMove}${blackMove ? '  ' + blackMove : ''}`);
+        const numberColumn = numberText.padEnd(numberWidth + 2, ' ');
+        const whiteColumn = blackMove ? whiteMove.padEnd(whiteWidth + 2, ' ') : whiteMove;
+        lines.push(`${numberColumn}${whiteColumn}${blackMove}`);
       }
+      const resultNote = getMoveHistoryResultNote();
+      if (resultNote) lines.push(resultNote);
       moveHistoryText.textContent = lines.length ? lines.join('\n') : 'No moves yet.';
       requestAnimationFrame(() => {
+        updateSidePanelLayout();
         moveHistoryEl.scrollTop = moveHistoryEl.scrollHeight;
       });
+    }
+
+    function getMoveHistoryResultNote() {
+      if (!gameOver || !resultText) return '';
+      const cleanResult = resultText.replace(/\.$/, '');
+      if (cleanResult === 'White wins by checkmate') return `1-0 ${cleanResult}`;
+      if (cleanResult === 'Black wins by checkmate') return `0-1 ${cleanResult}`;
+      if (cleanResult.startsWith('Draw by ')) return `½-½ ${cleanResult}`;
+      return cleanResult;
+    }
+
+    function updateSidePanelLayout() {
+      const historyVisible = moveHistoryEl.style.display !== 'none';
+      const capturedVisible = capturedPanel.classList.contains('show');
+      if (!historyVisible || !capturedVisible) {
+        moveHistoryEl.style.removeProperty('--captured-panel-space');
+        return;
+      }
+      const capturedHeight = capturedPanel.offsetHeight || 0;
+      moveHistoryEl.style.setProperty('--captured-panel-space', `${capturedHeight + 34}px`);
     }
 
     function updateCapturedPiecesView() {
@@ -5405,6 +5477,7 @@ void main() {`
       const blackIcons = capturedPieceIcons(BLACK);
       capturedWhiteEl.replaceChildren(...whiteIcons);
       capturedBlackEl.replaceChildren(...blackIcons);
+      requestAnimationFrame(updateSidePanelLayout);
     }
 
     function capturedPieceIcons(color) {
@@ -5690,6 +5763,7 @@ void main() {`
       else camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
       resizeOffscreenTargets();
+      updateSidePanelLayout();
       requestRender();
     }
 
